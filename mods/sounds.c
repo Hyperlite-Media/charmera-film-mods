@@ -10,7 +10,7 @@
 #include "fw.h"
 #include "mods.h"
 
-#define SOUND_TABLE 0x110344
+#define SOUND_TABLE FW_SOUND_TABLE
 
 /* id_offset: offset of the 16-bit resource id in the table;
    init_store: address of the "strh r0, [r4, #id_offset]" in the boot-time init. */
@@ -26,7 +26,7 @@ static void mute(const char *name, u32 id_offset, u32 init_store)
 void sounds_apply(void)
 {
     /* Settings default to on (stock behaviour) when HACK.INI does not mention them. */
-    if (!cfg_int("click_sound", 1))    mute("click (buttons, scrolling)", 0x4, 0x1E250);
-    if (!cfg_int("shutter_sound", 1))  mute("shutter", 0xE, 0x1E280);
-    if (!cfg_int("poweroff_sound", 1)) mute("power-off", 0x8, 0x1E268);
+    if (!cfg_int("click_sound", 1))    mute("click (buttons, scrolling)", 0x4, FW_SOUND_CLICK_STORE);
+    if (!cfg_int("shutter_sound", 1))  mute("shutter", 0xE, FW_SOUND_SHUTTER_STORE);
+    if (!cfg_int("poweroff_sound", 1)) mute("power-off", 0x8, FW_SOUND_POWEROFF_STORE);
 }

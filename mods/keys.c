@@ -18,9 +18,9 @@
 #include "fw.h"
 #include "mods.h"
 
-#define fw_receive ((int (*)(void *queue, u32 *msg, void *data, int size))0x25A44)
-#define fw_ticks   ((u32 (*)(void))0x90344)
-#define RECEIVE_CALL 0x1D614
+#define fw_receive ((int (*)(void *queue, u32 *msg, void *data, int size))FW_RECEIVE)
+#define fw_ticks   ((u32 (*)(void))FW_TICKS)
+#define RECEIVE_CALL FW_RECEIVE_CALL
 
 int (*keys_handler)(u32 msg);
 
@@ -73,7 +73,7 @@ void keys_apply(void)
     key_log = cfg_int("key_log", 0);
     if (key_log) key_log_start();
     if (!key_log && !keys_handler && !language_active()) return;
-    if (patch32(RECEIVE_CALL, 0xEB00210A, arm_bl(RECEIVE_CALL, (u32)photo_receive))) {
+    if (patch32(RECEIVE_CALL, FW_WORD_RECEIVE_CALL, arm_bl(RECEIVE_CALL, (u32)photo_receive))) {
         if (key_log) log_printf("keys: logging photo mode messages to HACKKEYS.TXT\r\n");
     } else {
         keys_handler = 0;

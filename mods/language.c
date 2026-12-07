@@ -12,7 +12,7 @@
 #include "fw.h"
 #include "mods.h"
 
-#define SETTINGS_LANGUAGE (*(volatile unsigned char *)0x11089C)
+#define SETTINGS_LANGUAGE (*(volatile unsigned char *)FW_SETTINGS)
 #define LANGUAGES         11
 #define MSG_NEXT_LANGUAGE 0x7064
 #define MSG_POWER         0x7063

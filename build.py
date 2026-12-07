@@ -5,38 +5,45 @@ Usage:
   python3 build.py factory_dump.bin         # writes charmera_loader.bin
   python3 tools/make_sd_update.py charmera_loader.bin      # SD card install file
 
-The dump is the camera's whole 2 MB flash (flasher/ can read it). This applies two changes and
-leaves every other byte as it was:
+The dump is the camera's whole 2 MB flash (flasher/ can read it). The firmware build (v008 or
+v012, see tools/fwaddrs.py) is recognized from the dump. This applies two changes and leaves
+every other byte as it was:
   - JPEG quality 85/75/80 becomes 92/85/90
   - the stock update check at RAM 0x21624 becomes the SD card loader (loader.S)
 The dump and the output contain Kodak's firmware and your camera's settings and internal photos,
 so keep them out of the repository (see .gitignore).
 """
 import argparse
-import hashlib
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+import fwaddrs  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ARDUINO_TOOLS = os.path.expanduser("~/Library/Arduino15/packages/adafruit/tools/arm-none-eabi-gcc/9-2019q4/bin")
 
 FLASH_SIZE = 0x200000
 FIRMWARE_END = 0x169000           # firmware + resources; the rest holds settings and photos
-FIRMWARE_SHA1 = "91499bd3bff3acde053cb8c8255a73cdeb6e3d33"  # factory 0x000000-0x168FFF
 
 HDR = 0x200                       # file offset = RAM address + 0x200
 LOADER_RAM = 0x21624              # stock update check, only called from the SD mount handler
 LOADER_END = 0x216D0              # firmware version string starts here; keep it
 QUALITY = {0xEA18: (85, 92), 0xEA2C: (75, 85), 0xEA34: (80, 90)}  # file offset: (stock, new)
-FIRMWARE = {
-    "fw_open": 0xE2E48, "fw_read": 0xE2EA8, "fw_close": 0xE28E0,
-    "fw_malloc": 0x544, "fw_free": 0x560,
-    "FW_OPEN": 0xE2E48, "FW_WRITE": 0xE3130, "FW_CLOSE": 0xE28E0,
-    "FW_SPRINTF": 0xDE758, "FW_DELAY": 0x90170,
-}
+
+
+def firmware_symbols(build):
+    """Symbols the loader (and payload_hello.S) link against, for one build."""
+    a = fwaddrs.BUILDS[build]["addr"]
+    return {
+        "fw_open": a["OPEN"], "fw_read": a["READ"], "fw_close": a["CLOSE"],
+        "fw_malloc": a["MALLOC"], "fw_free": a["FREE"],
+        "FW_OPEN": a["OPEN"], "FW_WRITE": a["WRITE"], "FW_CLOSE": a["CLOSE"],
+        "FW_SPRINTF": a["SPRINTF"], "FW_DELAY": a["DELAY"],
+    }
 # First instructions of the original update check, to be sure the image is the expected one.
 ORIGINAL_ENTRY = bytes.fromhex("10402de930d04de2")
 
@@ -46,10 +53,10 @@ def tool(name):
     return shutil.which("arm-none-eabi-" + name) or os.path.join(ARDUINO_TOOLS, "arm-none-eabi-" + name)
 
 
-def assemble(src, base, tmp):
+def assemble(src, base, tmp, symbols):
     obj, elf, out = (os.path.join(tmp, os.path.basename(src) + ext) for ext in (".o", ".elf", ".bin"))
     subprocess.run([tool("as"), "-mcpu=arm7tdmi", "-o", obj, src], check=True)
-    syms = [f"--defsym={k}=0x{v:x}" for k, v in FIRMWARE.items()]
+    syms = [f"--defsym={k}=0x{v:x}" for k, v in symbols.items()]
     subprocess.run([tool("ld"), "-Ttext=0x%x" % base, "--no-warn-mismatch", *syms, "-o", elf, obj], check=True)
     subprocess.run([tool("objcopy"), "-O", "binary", "-j", ".text", elf, out], check=True)
     listing = subprocess.run([tool("objdump"), "-d", elf], check=True, capture_output=True, text=True).stdout
@@ -66,9 +73,13 @@ def main():
     image = bytearray(open(args.dump, "rb").read())
     if len(image) != FLASH_SIZE:
         sys.exit(f"{args.dump} is {len(image)} bytes; expected a 2 MB flash dump.")
-    if hashlib.sha1(image[:FIRMWARE_END]).hexdigest() != FIRMWARE_SHA1:
-        sys.exit("This is not the unmodified firmware these patches were written for "
-                 "(JH5408 version 202505201029), so nothing was built.")
+    build = fwaddrs.identify_factory(image)
+    if build is None:
+        sys.exit("This is not an unmodified firmware these patches were written for "
+                 f"(JH5408 version 202505201029, builds {', '.join(fwaddrs.BUILDS)}), so nothing was built.")
+    print(f"firmware build {build}")
+    if fwaddrs.BUILDS[build]["addr"]["LOADER"] != LOADER_RAM:
+        sys.exit("Loader location differs for this build; build.py needs updating.")
     off = LOADER_RAM + HDR
     if image[off:off + len(ORIGINAL_ENTRY)] != ORIGINAL_ENTRY:
         sys.exit("Unexpected code at the loader location.")
@@ -79,7 +90,7 @@ def main():
         image[at] = new
 
     with tempfile.TemporaryDirectory() as tmp:
-        loader, listing = assemble(os.path.join(HERE, "loader.S"), LOADER_RAM, tmp)
+        loader, listing = assemble(os.path.join(HERE, "loader.S"), LOADER_RAM, tmp, firmware_symbols(build))
     room = LOADER_END - LOADER_RAM
     if len(loader) > room:
         sys.exit(f"Loader is {len(loader)} bytes; only {room} fit.")

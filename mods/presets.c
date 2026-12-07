@@ -10,19 +10,21 @@
 #include "fw.h"
 #include "mods.h"
 
-/* Edit these. Values are U offset, V offset, U gain, V gain. */
+/* Edit these. Values are U offset, V offset, U gain, V gain (gains: 32 = normal saturation;
+   FW_GAIN scales them to the build's own normal value). */
 #define WARM   -6,  6, 34, 34   /* mode 1 */
 #define VIVID   0,  0, 48, 48   /* mode 2 */
 #define FADED  -3,  3, 22, 22   /* mode 3 */
 
 struct preset { int u_off, v_off, u_gain, v_gain; };
 
-/* Addresses of the "mov r3; mov r2; mov r1; mov r0" groups, one per command call.
-   0 marks an instruction that is shared and left alone. */
+/* Offsets from the setter (FW_SETTER) of the "mov r3; mov r2; mov r1; mov r0" groups, one per
+   command call (the same in every supported build). 0 marks an instruction that is shared and
+   left alone. */
 static const u32 sites[3][2][4] = {
-    { { 0x2D3A8, 0x2D3AC, 0x2D3B0, 0x2D3B4 }, { 0x2D3BC, 0x2D3C0, 0x2D3C4, 0x2D3C8 } },
-    { { 0x2D3D8, 0x2D3DC, 0x2D3E0, 0x2D3E4 }, { 0x2D3EC, 0x2D3F0, 0x2D3F4, 0x2D3F8 } },
-    { { 0x2D400, 0x2D404, 0x2D408, 0x2D40C }, { 0x2D414, 0x2D418, 0, 0 } },
+    { { 0x34, 0x38, 0x3C, 0x40 }, { 0x48, 0x4C, 0x50, 0x54 } },
+    { { 0x64, 0x68, 0x6C, 0x70 }, { 0x78, 0x7C, 0x80, 0x84 } },
+    { { 0x8C, 0x90, 0x94, 0x98 }, { 0xA0, 0xA4, 0, 0 } },
 };
 
 void presets_apply(void)
@@ -32,10 +34,10 @@ void presets_apply(void)
 
     for (mode = 0; mode < 3; mode++) {
         const struct preset *p = &presets[mode];
-        int values[4] = { p->v_gain, p->u_gain, p->v_off, p->u_off };  /* r3, r2, r1, r0 */
+        int values[4] = { FW_GAIN(p->v_gain), FW_GAIN(p->u_gain), p->v_off, p->u_off };  /* r3, r2, r1, r0 */
         for (call = 0; call < 2; call++) {
             for (i = 0; i < 4; i++) {
-                u32 addr = sites[mode][call][i];
+                u32 addr = sites[mode][call][i] ? FW_SETTER + sites[mode][call][i] : 0;
                 int rd = 3 - i;
                 if (!addr) continue;
                 if (!is_mov_imm(RAM32(addr), rd)) {

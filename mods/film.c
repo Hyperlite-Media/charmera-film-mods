@@ -70,10 +70,10 @@
 
 #define MODES 12
 
-#define cdsp_color_a ((int (*)(int, int, int, int))0x645E4)  /* command 0x30000013 */
-#define cdsp_color_b ((int (*)(int, int, int, int))0x64644)  /* command 0x30000014 */
+#define cdsp_color_a ((int (*)(int, int, int, int))FW_CDSP_COLOR_A)  /* command 0x30000013 */
+#define cdsp_color_b ((int (*)(int, int, int, int))FW_CDSP_COLOR_B)  /* command 0x30000014 */
 
-#define SETTER 0x2D374
+#define SETTER FW_SETTER
 
 /* Defaults; each can be overridden in HACK.INI as
    "film<N> = u_off v_off u_gain v_gain [exposure [contrast [fade [wb [sharpness [border]]]]]]"
@@ -120,21 +120,21 @@ static int contrast;
 #define WB_MODES 5
 static int film_wb[MODES];
 static const char wb_names[WB_MODES][12] = { "AUTO", "DAYLIGHT", "CLOUDY", "TUNGSTEN", "FLUORESCENT" };
-#define fw_set_wb ((void (*)(int wb))0x6493C)
+#define fw_set_wb ((void (*)(int wb))FW_SET_WB)
 
 /* Per-film sharpness: offset added to the stock edge strengths (0 = camera default). */
 static int film_sharp[MODES] = { 0, -8, -8, -8, 8, 0, -8, 4, 8, -12, 12, -4 };
 static int edge_orig[2] = { -1, -1 };   /* stock values from sensor start-up */
-#define fw_edge_send   ((int (*)(int normal, int low))0x648E4)  /* commands 0x0b, 0x0c */
-#define fw_edge_hw     ((void (*)(int gain))0x9A050)
-#define fw_edge_update ((void (*)(void))0x66698)
-#define EDGE_CTX       (*(volatile u32 *)(0x1492DC + 0xC))
+#define fw_edge_send   ((int (*)(int normal, int low))FW_EDGE_SEND)  /* commands 0x0b, 0x0c */
+#define fw_edge_hw     ((void (*)(int gain))FW_EDGE_HW)
+#define fw_edge_update ((void (*)(void))FW_EDGE_UPDATE)
+#define EDGE_CTX       (*(volatile u32 *)(FW_EDGE_CTX_PTR + 0xC))
 
-#define fw_gamma_load ((void (*)(const u32 *table))0x98758)
+#define fw_gamma_load ((void (*)(const u32 *table))FW_GAMMA_LOAD)
 static const u32 *gamma_stock;   /* last table the firmware loaded */
 static u32 gamma_buf[128];
 
-#define fw_set_ev  ((int (*)(int step))0x64768)  /* command 0x30000020 */
+#define fw_set_ev  ((int (*)(int step))FW_SET_EV)  /* command 0x30000020 */
 #define EV_STEPS   13
 #define EV_ZERO    6
 
@@ -200,7 +200,7 @@ static void gamma_apply(int mode)
 /* Replaces the firmware's tone-table load. */
 static void film_gamma_load(const u32 *table)
 {
-    int mode = *(volatile unsigned char *)0x10FC85;
+    int mode = *(volatile unsigned char *)FW_MODE_BYTE;
     gamma_stock = table;
     gamma_apply(mode < MODES ? mode : 0);
 }
@@ -210,7 +210,7 @@ static int edge_value(int orig, int mode)
     return clamp(orig + film_sharp[mode], 0, 230);
 }
 
-#define EDGE_CONFIG  0xF5ACC                      /* sensor config used at start-up */
+#define EDGE_CONFIG  FW_EDGE_CONFIG                     /* sensor config used at start-up */
 #define EDGE_REG     (*(volatile u32 *)0xD0800290)  /* edge thresholds + gain (byte 2) */
 
 static int edge_log;
@@ -251,7 +251,7 @@ static void edge_apply(int mode)
 /* Replaces the sensor start-up's edge strength command. */
 static int film_edge_init(int normal, int low)
 {
-    int mode = *(volatile unsigned char *)0x10FC85;
+    int mode = *(volatile unsigned char *)FW_MODE_BYTE;
     if (mode >= MODES) mode = 0;
     edge_orig[0] = normal;
     edge_orig[1] = low;
@@ -277,8 +277,8 @@ static int film_set(int mode)
     int r;
     if (mode < 0 || mode >= MODES) mode = 0;
     l = looks[mode];
-    cdsp_color_a(l[0], l[1], l[2], l[3]);
-    r = cdsp_color_b(l[0], l[1], l[2], l[3]);
+    cdsp_color_a(l[0], l[1], FW_GAIN(l[2]), FW_GAIN(l[3]));
+    r = cdsp_color_b(l[0], l[1], FW_GAIN(l[2]), FW_GAIN(l[3]));
     fw_set_ev(ev_step(mode));
     fw_set_wb(film_wb[mode]);
     edge_apply(mode);
@@ -289,18 +289,18 @@ static int film_set(int mode)
 /* Replaces photo mode's read of the stored white balance setting. */
 static int film_wb_setting(void)
 {
-    int mode = *(volatile unsigned char *)0x10FC85;
+    int mode = *(volatile unsigned char *)FW_MODE_BYTE;
     return film_wb[mode < MODES ? mode : 0];
 }
 
 /* Replaces photo mode's read of the stored EV step. */
 static int film_ev_step(void)
 {
-    int mode = *(volatile unsigned char *)0x10FC85;
+    int mode = *(volatile unsigned char *)FW_MODE_BYTE;
     return ev_step(mode < MODES ? mode : 0);
 }
 
-#define MODE_BYTE   (*(volatile unsigned char *)0x10FC85)
+#define MODE_BYTE   (*(volatile unsigned char *)FW_MODE_BYTE)
 #define FRAME_W     160
 #define FRAME_H     80
 #define VIS_X0      24
@@ -544,12 +544,12 @@ static int film_overlay(unsigned short *frame)
 
 /* Frame number for the border: the number in the photo's file name. The shutter has the file
    created (message 0x500b, handler at 0x35dc) before the capture finishes, and the path stays in
-   the buffer at 0x10b568. Without a card, or if the path is not a photo's, counts from 1. */
-#define CARD_STATE (*(volatile unsigned char *)(0x110DC4 + 4))  /* 0xff = no card */
+   the buffer FW_PHOTO_PATH (0x10b568 in v008). Without a card, or if the path is not a photo's, counts from 1. */
+#define CARD_STATE (*(volatile unsigned char *)(FW_CARD_STATE + 4))  /* 0xff = no card */
 static int photo_number(void)
 {
     static const char prefix[] = "C:\\DCIM\\PICT";
-    const volatile char *p = (const volatile char *)0x10B568;
+    const volatile char *p = (const volatile char *)FW_PHOTO_PATH;
     int i, n = 0;
     if (CARD_STATE == 0xFF) return ++frame_number;
     for (i = 0; prefix[i]; i++)
@@ -608,40 +608,40 @@ void film_apply(void)
 
     exposure = cfg_int("exposure", 0);
     log_printf("film: exposure %d/3 stop\r\n", exposure);
-    ok &= patch32(0x1D084, 0xEB000910, arm_bl(0x1D084, (u32)film_ev_step));  /* bl 0x1f4cc */
-    ok &= patch32(0x1D08C, 0xEB000AC2, arm_bl(0x1D08C, (u32)film_wb_setting)); /* bl 0x1fb9c */
-    ok &= patch32(0x64A58, 0xEBFFFFA1, arm_bl(0x64A58, (u32)film_edge_init));  /* bl 0x648e4 */
+    ok &= patch32(FW_EV_READ_CALL, FW_WORD_EV_READ_CALL, arm_bl(FW_EV_READ_CALL, (u32)film_ev_step));  /* bl ev getter */
+    ok &= patch32(FW_WB_READ_CALL, FW_WORD_WB_READ_CALL, arm_bl(FW_WB_READ_CALL, (u32)film_wb_setting)); /* bl wb getter */
+    ok &= patch32(FW_EDGE_INIT_CALL, FW_WORD_EDGE_INIT_CALL, arm_bl(FW_EDGE_INIT_CALL, (u32)film_edge_init));  /* bl edge send */
     borders_on = cfg_int("film_borders", 1);
-    ok &= patch32(0x6E0E4, 0xEBFE8307, arm_bl(0x6E0E4, (u32)film_capture));    /* bl 0xed08 */
+    ok &= patch32(FW_CAPTURE_OVERLAY_CALL, FW_WORD_CAPTURE_OVERLAY_CALL, arm_bl(FW_CAPTURE_OVERLAY_CALL, (u32)film_capture)); /* bl 0xed08 */
     {
         int f = cfg_int("flash", -1);   /* "auto" is not on/off/a number, so it reads as -1 */
         flash_mode = f == 1 ? FLASH_ON : f == 0 ? FLASH_OFF : FLASH_AUTO;
         log_printf("film: flash %s\r\n", flash_names[flash_mode]);
     }
-    ok &= patch32(0x1DF58, 0xE5D00000, arm_bl(0x1DF58, (u32)flash_decide));    /* ldrb r0, [r0] */
-    ok &= patch32(0x1DEFC, 0xE5D00000, arm_bl(0x1DEFC, (u32)flash_decide));    /* ldrb r0, [r0] */
+    ok &= patch32(FW_FLASH_READ_1, 0xE5D00000, arm_bl(FW_FLASH_READ_1, (u32)flash_decide));    /* ldrb r0, [r0] */
+    ok &= patch32(FW_FLASH_READ_2, 0xE5D00000, arm_bl(FW_FLASH_READ_2, (u32)flash_decide));    /* ldrb r0, [r0] */
     edge_log = cfg_int("edge_log", 0);
     contrast = cfg_int("contrast", 0);
     log_printf("film: contrast %d\r\n", contrast);
-    ok &= patch32(0x66B8C, 0xEB00C6F1, arm_bl(0x66B8C, (u32)film_gamma_load)); /* bl 0x98758 */
+    ok &= patch32(FW_GAMMA_LOAD_CALL, FW_WORD_GAMMA_LOAD_CALL, arm_bl(FW_GAMMA_LOAD_CALL, (u32)film_gamma_load)); /* bl gamma load */
 
     /* Pass every mode to the setter instead of clamping modes 4-11 to 0. */
-    ok &= patch32(0x1DCA0, 0xE3A00000, ARM_NOP);   /* mov r0, #0 */
-    ok &= patch32(0x1DD34, 0x83A00000, ARM_NOP);   /* movhi r0, #0 */
+    ok &= patch32(FW_MODE_CLAMP_DOWN, 0xE3A00000, ARM_NOP);   /* mov r0, #0 */
+    ok &= patch32(FW_MODE_CLAMP_UP, 0x83A00000, ARM_NOP);   /* movhi r0, #0 */
     /* Frame overlays (modes 4-7) and two-tone (modes 8-11) are each checked in the capture
        path and in the live preview: make "mode - N" always out of range in all of them. */
-    ok &= patch32(0xED1C, 0xE2400004, 0xE3A000FF);  /* capture frame:    sub r0, r0, #4 -> mov r0, #0xff */
-    ok &= patch32(0x6DC1C, 0xE2400008, 0xE3A000FF); /* capture two-tone: sub r0, r0, #8 -> mov r0, #0xff */
-    ok &= patch32(0x6E0B0, 0xE2400008, 0xE3A000FF); /* capture two-tone */
-    ok &= patch32(0x160F0, 0xE2400008, 0xE3A000FF); /* preview two-tone */
+    ok &= patch32(FW_CAPTURE_FRAME_GATE, 0xE2400004, 0xE3A000FF);  /* capture frame:    sub r0, r0, #4 -> mov r0, #0xff */
+    ok &= patch32(FW_CAPTURE_TWOTONE_GATE_1, 0xE2400008, 0xE3A000FF); /* capture two-tone: sub r0, r0, #8 -> mov r0, #0xff */
+    ok &= patch32(FW_CAPTURE_TWOTONE_GATE_2, 0xE2400008, 0xE3A000FF); /* capture two-tone */
+    ok &= patch32(FW_PREVIEW_TWOTONE_GATE, 0xE2400008, 0xE3A000FF); /* preview two-tone */
     if (show_names) {
         /* Preview frame overlay: "ldrb r0, [r7, #1]; sub r0, r0, #4" becomes
            "mov r0, r5; bl film_overlay" (r5 = preview frame; it returns 0xff). */
-        ok &= patch32(0x1605C, 0xE5D70001, 0xE1A00005);
-        ok &= patch32(0x16060, 0xE2400004, arm_bl(0x16060, (u32)film_overlay));
-        ok &= patch32(0x1DCC4, 0xEB000FB8, ARM_NOP);    /* stock filter icon */
+        ok &= patch32(FW_PREVIEW_FRAME_LDRB, 0xE5D70001, 0xE1A00005);
+        ok &= patch32(FW_PREVIEW_FRAME_GATE, 0xE2400004, arm_bl(FW_PREVIEW_FRAME_GATE, (u32)film_overlay));
+        ok &= patch32(FW_FILTER_ICON_CALL, FW_WORD_FILTER_ICON_CALL, ARM_NOP);    /* stock filter icon */
     } else {
-        ok &= patch32(0x16060, 0xE2400004, 0xE3A000FF); /* preview frame (PV0xx.GPZP) */
+        ok &= patch32(FW_PREVIEW_FRAME_GATE, 0xE2400004, 0xE3A000FF); /* preview frame (PV0xx.GPZP) */
     }
     if (!ok) {
         log_printf("film: firmware not as expected, setter left alone\r\n");
@@ -651,7 +651,7 @@ void film_apply(void)
     /* Setter entry becomes "ldr pc, [pc, #-4]" followed by film_set's address. */
     RAM32(SETTER + 4) = (u32)film_set;
     RAM32(SETTER) = 0xE51FF004;
-    log_printf("film: 12 looks installed, setter at 0x%08x\r\n", (u32)film_set);
+    log_printf("film: 12 looks installed, setter at 0x%08x, gains x%d/32\r\n", (u32)film_set, FW_GAIN_NORMAL);
     if (show_names) {
         name_frames = cfg_int("film_name_frames", 60);
         log_printf("film: names on screen (%d frames, 0 = always)\r\n", name_frames);

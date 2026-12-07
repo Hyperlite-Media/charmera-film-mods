@@ -25,6 +25,8 @@ from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_AR
     UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import fwaddrs  # noqa: E402
 HDR, RAM_SIZE = 0x200, 0x1B0000
 PAYLOAD_BASE, STACK_TOP, STOP = 0x400000, 0x510000, 0x600000
 
@@ -49,6 +51,11 @@ def main():
     args = ap.parse_args()
 
     image = open(args.image, "rb").read()
+    build = fwaddrs.identify(image)
+    if build is None:
+        sys.exit("unknown firmware build in --image (see tools/fwaddrs.py)")
+    A = fwaddrs.BUILDS[build]["addr"]
+    print(f"firmware build {build}")
     ram = image[HDR:HDR + RAM_SIZE]
     payload = open(args.payload, "rb").read()
 
@@ -60,6 +67,12 @@ def main():
     mu.mem_map(STACK_TOP - 0x10000, 0x10000)
     mu.mem_map(STOP, 0x1000)
     mu.mem_map(0xD0800000, 0x1000)  # image processor registers (read as zero)
+    # The image-processor context pointer is set by the firmware at run time; the flash image
+    # holds unrelated bytes there (v012) or zero (v008). Point it at a zeroed fake context so
+    # the sharpness code runs against defined memory.
+    FAKE_CTX = 0x300000
+    mu.mem_map(FAKE_CTX, 0x2000)
+    mu.mem_write(A["EDGE_CTX_PTR"] + 0xC, struct.pack("<I", FAKE_CTX))
 
     files, fds = {}, {}
 
@@ -152,8 +165,8 @@ def main():
         return 0
     loads = []
 
-    def edge_update():  # like 0x66698: ctx+0xe48 = ctx+0xd90
-        ctx = struct.unpack("<I", mu.mem_read(0x1492E8, 4))[0]
+    def edge_update():  # like EDGE_UPDATE (0x66698 in v008): ctx+0xe48 = ctx+0xd90
+        ctx = struct.unpack("<I", mu.mem_read(A["EDGE_CTX_PTR"] + 0xC, 4))[0]
         d8c, d90 = struct.unpack("<II", mu.mem_read(ctx + 0xD8C, 8))
         mu.mem_write(ctx + 0xE48, struct.pack("<I", d90))
         print(f"    edge settings now: normal {d8c}, low-light {d90}")
@@ -168,14 +181,15 @@ def main():
         print(f"    receive -> 0x{msg:x}")
         return 0
 
-    stubs = {0xE297C: findfirst, 0xE2A54: fstat, 0x25A44: receive, 0x98758: gamma_load, 0xDE758: sprintf, 0xE2E48: fw_open, 0xE3130: fw_write, 0xE2EA8: fw_read,
-             0xE28E0: lambda: 0, 0x90170: lambda: 0,
-             0x645E4: record("cdsp 0x30000013"), 0x64644: record("cdsp 0x30000014"),
-             0x64768: record("ev step (cdsp 0x30000020)"),
-             0x6493C: record("white balance (0x6493c)"),
-             0x648E4: record("edge strengths (cmds 0x0b/0x0c)"),
-             0x9A050: record("edge gain hw (0x9a050)"),
-             0x66698: edge_update}
+    stubs = {A["FINDFIRST"]: findfirst, A["FSTAT"]: fstat, A["RECEIVE"]: receive,
+             A["GAMMA_LOAD"]: gamma_load, A["SPRINTF"]: sprintf, A["OPEN"]: fw_open,
+             A["WRITE"]: fw_write, A["READ"]: fw_read, A["CLOSE"]: lambda: 0, A["DELAY"]: lambda: 0,
+             A["CDSP_COLOR_A"]: record("cdsp 0x30000013"), A["CDSP_COLOR_B"]: record("cdsp 0x30000014"),
+             A["SET_EV"]: record("ev step (cdsp 0x30000020)"),
+             A["SET_WB"]: record("white balance"),
+             A["EDGE_SEND"]: record("edge strengths (cmds 0x0b/0x0c)"),
+             A["EDGE_HW"]: record("edge gain hw"),
+             A["EDGE_UPDATE"]: edge_update}
     stray = []
     allowed = set()
 

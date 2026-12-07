@@ -16,6 +16,7 @@ extracted/
 trinket_spi_flash/
 
 # Build output and logs
+build/
 HACK.map
 HACKLOG.TXT
 HACKKEYS.TXT

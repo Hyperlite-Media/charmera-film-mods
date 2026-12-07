@@ -15,12 +15,12 @@
 #include "fw.h"
 #include "mods.h"
 
-#define fw_findfirst ((int (*)(const char *pattern, void *entry, int attr))0xE297C)
-#define fw_fstat     ((int (*)(int fd, void *st))0xE2A54)
+#define fw_findfirst ((int (*)(const char *pattern, void *entry, int attr))FW_FINDFIRST)
+#define fw_fstat     ((int (*)(int fd, void *st))FW_FSTAT)
 
-#define DIRENT        0x110C54
+#define DIRENT        FW_DIRENT
 #define RESTORE_SIZE  0x169000u  /* firmware + resources; final erase hits settings at 0x170000 */
-#define LOADER_RESULT 0x216AC
+#define LOADER_RESULT FW_LOADER_RESULT
 
 /* Returns 1 if the restore was started; the caller must then apply no other mods. */
 int restore_apply(void)

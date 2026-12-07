@@ -14,13 +14,13 @@ import os
 import struct
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fwaddrs  # noqa: E402
 from unicorn import Uc, UcError, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, \
     UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
 
 HDR, RAM_SIZE, CHIP = 0x200, 0x1B0000, 0x200000
-UPGRADE = 0x2117C
-DIRENT = 0x110C54            # find-first result used by the updater; name at +0x12
 HEAP, STACK_TOP, STOP = 0x400000, 0x510000, 0x600000
 
 
@@ -33,6 +33,12 @@ def main():
 
     flash = bytearray(open(args.flash, "rb").read())
     before = bytes(flash)
+    build = fwaddrs.identify(before)
+    if build is None:
+        sys.exit("unknown firmware build in --flash (see tools/fwaddrs.py)")
+    A = fwaddrs.BUILDS[build]["addr"]
+    UPGRADE, DIRENT = A["UPGRADE"], A["DIRENT"]   # DIRENT: find-first result, name at +0x12
+    print(f"firmware build {build}")
     upd = open(args.update, "rb").read()
     name = os.path.basename(args.update).encode()
 
@@ -99,16 +105,18 @@ def main():
 
     done = []
 
-    def finished():                     # 0x30f08: the "press power" loop after 100 %
+    def finished():                     # UPD_FINISHED: the "press power" loop after 100 %
         done.append(1)
         mu.emu_stop()
         return 0
 
     ok = lambda: 0
-    stubs = {0xE2E48: f_open, 0xE2A54: f_fstat, 0xE2EA8: f_read, 0xE2D80: f_lseek, 0xE28E0: f_close,
-             0x544: malloc, 0x560: ok, 0x1B20: erase, 0x1AEC: program, 0x119C: read,
-             0x30F08: finished, 0x208F0: ok, 0x2FF88: ok, 0x8FC80: ok, 0x30B60: ok, 0x30CF4: ok,
-             0x284B4: ok, 0x30E00: ok, 0x90170: ok, 0xE27CC: ok, 0x90344: ok}
+    stubs = {A["OPEN"]: f_open, A["FSTAT"]: f_fstat, A["READ"]: f_read, A["LSEEK"]: f_lseek,
+             A["CLOSE"]: f_close, A["MALLOC"]: malloc, A["FREE"]: ok, A["FLASH_ERASE64K"]: erase,
+             A["FLASH_PROGRAM"]: program, A["FLASH_READ"]: read, A["UPD_FINISHED"]: finished,
+             A["UPD_NOP_1"]: ok, A["UPD_NOP_2"]: ok, A["UPD_NOP_3"]: ok, A["UPD_NOP_4"]: ok,
+             A["UPD_NOP_5"]: ok, A["UPD_NOP_6"]: ok, A["LED"]: ok, A["DELAY"]: ok, A["CHDIR"]: ok,
+             A["TICKS"]: ok}
 
     def on_code(uc, addr, size, _):
         if addr in stubs:

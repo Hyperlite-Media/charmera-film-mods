@@ -10,7 +10,7 @@
 #include "fw.h"
 #include "mods.h"
 
-#define NEXT_STATE_LITERAL 0x6514
+#define NEXT_STATE_LITERAL FW_NEXT_STATE_LITERAL
 #define STATE_OPTIONS      0x10D
 #define STATE_PHOTO        0x102
 
